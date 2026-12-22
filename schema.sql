@@ -43,7 +43,7 @@ create table if not exists spend (
   created_at timestamptz default now()
 );
 create index if not exists spend_run on spend (run_id);
--- idempotency key of the Deepline execution; replays never double-count
+-- provider idempotency key (scope + tool + input hash); replays never double-count
 alter table spend add column if not exists key text;
 create unique index if not exists spend_key on spend (key);
 

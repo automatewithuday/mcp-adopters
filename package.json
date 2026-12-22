@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "trigger.dev dev",
     "deploy": "trigger.dev deploy",
-    "test": "tsx --test src/lib/*.test.ts",
+    "test": "tsx --test src/lib/*.test.ts src/lib/providers/*.test.ts",
     "typecheck": "tsc --noEmit",
     "run": "tsx scripts/run.ts"
   },
