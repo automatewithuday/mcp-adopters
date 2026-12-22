@@ -18,7 +18,8 @@ use MCP" is the buying signal.
    (role, real employer, how far along with MCP, influence over security decisions, known enterprise)
    and writes one line of reasoning a rep can read.
 5. **Finds a work email and title**, cheapest source first, only for people above a rank you choose,
-   and stops when a run hits the dollar cap you set.
+   and stops when a run hits the dollar cap you set. Emails come from [treg](https://treg.to) (one routed
+   endpoint, billed on success only, 30 free a day); titles and company facts from Deepline.
 
 Everything lands in three Supabase tables you can open, filter, and export as CSV.
 
@@ -54,12 +55,21 @@ Figma, AWS, Google, FastMCP, and mcp-go), last 60 days, first 300 profiles.
 | GitHub, GH Archive mirror | $0 |
 | AI ranking, 104 people | under $0.01 |
 | person enrichment, 13 calls at $0.20 | $2.60 |
-| LinkedIn → email, 7 calls at $0.028, 6 hits | $0.20 |
-| name + domain → email, 1 call | $0.01 |
+| LinkedIn → email, 7 calls at $0.028, 6 hits (Findymail, before the treg switch) | $0.20 |
+| name + domain → email, 1 call (Datagma, before the treg switch) | $0.01 |
 | **total** | **$2.81** |
 
 The ledger in Supabase matched the provider's balance change to the cent. The expensive step is ~$0.20
 per person who reaches it. For what a full year looks like, see the next section.
+
+Since December 2026 both email lookups run on treg (`treg.people.email.find`), misses free, the first 30 a
+day free. Measured on 2026-12-22 with a five-row check on the paid Pro route (3 LinkedIn URLs, 2 name + domain,
+`TREG_SKIP_FREE=1`, default $0.01 ceiling per call): 5 of 5 found, $0.00499 per found email, $0.02495 total,
+and the treg balance moved by exactly that. 4 of the 5 came back `verified: true` (the check said valid);
+1 came back `verified: false` (the mailbox is accept-all) and was billed at the same price. The same five
+rows on the free allowance earlier that day were also 5 of 5 at $0.00. On the pilot above that is roughly
+$0.04 instead of $0.21 for the two email lines. Five well-known public profiles are not a full run: the
+hit rate and the bill on a real batch are still to be measured, and `verified` is not stored in `contacts` yet.
 
 What the ranked list looked like at the top: a staff engineer at an ed-tech company who forked two MCP
 repos and sent a PR, engineers at Apple, Netflix, NVIDIA, Dell, Cloudflare, and Fidelity who filed
@@ -105,7 +115,8 @@ that step, all 499 would be about $100, and `--max-usd` stops the run wherever y
 | [Supabase](https://supabase.com) project | the three tables | free tier |
 | GitHub token | profile reads; a classic token with only `read:user` | free |
 | [TypeSafe](https://typesafe.ai) key | ranking | $0.042 per million tokens, ~800 tokens a person |
-| an enrichment provider | emails and titles | per result, see above; ships with one implementation, add your own |
+| [treg](https://treg.to) account | emails | $0.00499 per found email measured on the Pro route, misses free; 30 a day free; `treg login` locally, `TREG_API_KEY` on a deploy |
+| [Deepline](https://deepline.ai) account | titles, company facts, LinkedIn activity | per result, see above; swap either provider, see below |
 | [Trigger.dev](https://trigger.dev) project | optional, for scheduled cloud runs | free tier |
 
 ## Setup
@@ -114,6 +125,7 @@ that step, all 499 would be about $100, and `--max-usd` stops the run wherever y
 git clone https://github.com/automatewithuday/mcp-adopters.git && cd mcp-adopters
 npm install
 cp .env.example .env     # fill in the keys
+treg login               # emails run through the signed-in treg CLI locally (TREG_API_KEY on a deploy)
 ```
 
 Paste `schema.sql` into the Supabase SQL editor and run it (safe to re-run). `repos.json` is the source list:
@@ -184,9 +196,14 @@ only matter if you use the ICP gate and the LinkedIn activity check):
 
 Each call reports what it cost and a stable key so retries never double-charge. Write
 `src/lib/providers/<name>.ts`, register it in `providers/index.ts`, set `ENRICH_PROVIDER=<name>`.
-The shipped implementation routes the three calls to Datagma, Findymail, and People Data Labs through
-one aggregator account. Any provider with a name-to-email, LinkedIn-to-email, and person-enrich endpoint
-will do; most aggregators expose all three.
+The shipped default (`treg`) sends both email calls to treg's `treg.people.email.find` (name + domain as
+`full_name`, or `linkedin_url`; `:free` first, the paid id once the daily allowance answers 402; one retry on
+429 or 5xx; a 4xx is a miss with the status kept in `contacts.tools_used`) and leaves person enrich, company
+lookups and LinkedIn activity on Deepline (People Data Labs, HarvestAPI, Findymail company info).
+`ENRICH_PROVIDER=deepline` is the pre-treg setup with every call on Deepline. `TREG_MAX_COST_USD` caps each
+treg call (default $0.01, sent as `X-Treg-Route-Max-Cost`); `TREG_SKIP_FREE=1` skips the `:free` attempt. A hit
+carries `verified` (true when treg's own check said valid, false for accept-all), passed through but not stored yet. Any provider with a name-to-email,
+LinkedIn-to-email, and person-enrich endpoint will do; most aggregators expose all three.
 
 ## Tuning without touching the pipeline
 
