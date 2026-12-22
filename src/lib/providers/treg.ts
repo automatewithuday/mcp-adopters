@@ -1,16 +1,19 @@
 // treg (https://treg.to) runs the email step: name+domain and LinkedIn URL both go to one routed endpoint,
 // billed on success only. Everything else (person enrich, ICP company lookups, LinkedIn activity) stays on Deepline.
-// Shapes from `treg catalog get treg.people.email.find` (2026-12-22).
+// Shapes from `treg catalog get treg.people.email.find` and a paid Pro-route check (2026-12-22):
+// 200 body is {output: {email, verified}, raw, _treg}; a miss is output.email == null.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { EnrichProvider, Hit, Found } from "./types.ts";
 import { deepline } from "./deepline.ts";
 
 export const TOOL = "treg.people.email.find";
-/** Catalog average per success (~$5.31/1K, p90 $10). Only used when a 200 carries no cost header. */
-const FALLBACK_USD = 0.0053;
+/** Measured Pro-route charge per found email (2026-12-22, $4.99/1K). Only used when a 200 carries no cost header. */
+const FALLBACK_USD = 0.00499;
 /** Ceiling per call, sent as X-Treg-Route-Max-Cost; treg answers 402 instead of charging more. */
 const maxCost = () => process.env.TREG_MAX_COST_USD ?? "0.01";
+/** TREG_SKIP_FREE=1 goes straight to the paid id (a run past the 30-a-day allowance, or a paid-route check). */
+const firstId = () => (process.env.TREG_SKIP_FREE === "1" ? TOOL : `${TOOL}:free`);
 
 const toolKey = (scope: string, input: Record<string, unknown>) =>
   `${scope}:${TOOL}:${createHash("sha1").update(JSON.stringify(input)).digest("hex").slice(0, 12)}`;
@@ -40,7 +43,7 @@ async function request(id: string, params: Record<string, unknown>): Promise<Res
 }
 
 /** Retry once on 429/5xx/network error; `:free` first, the paid id when the free allowance answers 402. */
-async function find(params: Record<string, unknown>, id = `${TOOL}:free`, retried = false): Promise<Res> {
+async function find(params: Record<string, unknown>, id = firstId(), retried = false): Promise<Res> {
   let res: Res;
   try { res = await request(id, params); }
   catch (e) { if (retried) throw e; await new Promise((r) => setTimeout(r, 2000)); return find(params, id, true); }
@@ -58,7 +61,8 @@ async function call(params: Record<string, unknown>, scope: string): Promise<Hit
   if (hit) return { ...hit, usd: 0 };
   const res = await find(params);
   const out = res.body?.output ?? res.body?.result?.output ?? {};
-  const values: Found = res.status === 200 ? { email: out.email ?? null, first_name: out.first_name ?? null, last_name: out.last_name ?? null } : {};
+  // Pro route: output.verified is true only when the check said valid (accept_all comes back false, still billed)
+  const values: Found = res.status === 200 ? { email: out.email ?? null, verified: out.verified ?? null, first_name: out.first_name ?? null, last_name: out.last_name ?? null } : {};
   const ok = !!values.email;
   // a 4xx is a miss; the status lands in contacts.tools_used so a rep can see why
   const err = res.status === 200 ? "" : `:${res.status || "error"} ${String(res.body?.error ?? res.body?.detail ?? "").slice(0, 80)}`.trimEnd();

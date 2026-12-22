@@ -4,6 +4,8 @@
  */
 export type Found = {
   email?: string | null;
+  /** email finder's own check: true = valid, false = accept_all or unchecked, null = not reported. Not stored yet. */
+  verified?: boolean | null;
   title?: string | null;
   company?: string | null;
   company_domain?: string | null;
